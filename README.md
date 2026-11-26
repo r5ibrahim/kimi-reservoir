@@ -4,9 +4,12 @@ A self-hosted **account reservoir**: many of *your own* paid Kimi accounts, each
 legitimate logged-in session, behind **one** OpenAI-compatible endpoint, a web chat UI and an ops dashboard.
 To clients it looks like one account; a router decides which real account serves each turn.
 
-* **Two adapters, one interface.** `browser` drives kimi.com chat in a persistent Playwright profile per account;
-  `kimi_code` uses the official Kimi Code CLI device-authorization login per account and calls the coding endpoint
-  as the CLI does.
+* **Four account types, one interface.** `browser` drives kimi.com chat in a persistent Playwright profile per
+  account; `kimi_code` uses the official Kimi Code CLI device login; `codex` signs a ChatGPT Plus/Pro account in
+  through the official Codex CLI login (device code or browser) and calls the Codex backend like the CLI;
+  `demo` simulates accounts so you can try everything with no real logins.
+* **Manage accounts from the website** (`/accounts`): add, sign in, test, re-login, disable, remove. The CLI does
+  the same from a terminal.
 * **You log in by hand, once.** The tool stores only the resulting session (encrypted with AES-256-GCM). It never
   sees or stores passwords. **No CAPTCHA solving, no stealth, no fingerprint tricks:** any challenge or logout
   marks the account `needs_login`, takes it out of rotation and notifies you.
@@ -23,6 +26,10 @@ Docs: [architecture + diagram](docs/architecture.md) ·
 ---
 
 ## Quick start (laptop, no Docker)
+
+Fastest way to see it work: `pool serve`, open <http://127.0.0.1:8787/accounts>, add two **Demo** accounts, then
+chat at `/ui`. Type `/limit demo-01 hello` to watch a usage limit fail the conversation over to another account
+(with a recap), and watch `/dashboard`.
 
 ```bash
 uv venv --python 3.12 && uv pip install -e ".[dev]"   # or: python -m venv .venv && pip install -e ".[dev]"
@@ -63,7 +70,9 @@ prints a URL and code you approve from any device.
 
 ## Using the front door
 
-Models: `kimi` (kimi.com chat), `kimi-search` (chat with web search on), `kimi-for-coding` (Kimi Code).
+Models: `kimi` (kimi.com chat), `kimi-search` (chat, web search requested), `kimi-for-coding` (Kimi Code),
+`codex` (ChatGPT/Codex default model, or name a model such as `gpt-6.2-sol`), `demo` (simulated).
+`GET /v1/models` lists them with how many accounts of each type you have.
 
 ```bash
 curl -N http://127.0.0.1:8787/v1/chat/completions -H 'Content-Type: application/json' \

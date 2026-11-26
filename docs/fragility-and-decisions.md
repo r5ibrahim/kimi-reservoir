@@ -40,6 +40,14 @@
     edit or trim history start a new conversation (with the imported history as a recap). Prefer sending
     `X-Conversation-Id`.
 
+12. **Codex (ChatGPT) protocol drift.** The `codex` adapter mirrors `openai/codex` `codex-rs/login` and
+    `codex-api` (CLI 0.17x): device code at `auth.openai.com/api/accounts/deviceauth/*`, client id
+    `app_EMoamEEZ73f0CkXaXp7hrann`, `/oauth/token` exchange and JSON refresh, and
+    `chatgpt.com/backend-api/codex/responses` with `chatgpt-account-id` + `originator: codex_cli_rs`.
+    The default model (`RESERVOIR_CODEX_MODEL`) and `RESERVOIR_CODEX_CLIENT_VERSION` must track the CLI.
+    Device-code sign-in may have to be enabled once in ChatGPT Settings > Security; the browser method
+    needs port 1455 free on the machine running the server.
+
 # Open decisions I need from you
 
 1. **Terms of service risk.** Automating the kimi.com web UI and spreading one workload over 50+ accounts
@@ -64,5 +72,8 @@
    are off by default on a server.
 8. **Health-check cadence.** Dormant accounts are checked every 6 h (2 at a time). More frequent checks find
    logouts sooner but are more automated traffic. What cadence do you want?
+10. **ChatGPT terms.** A ChatGPT Plus/Pro subscription is for one person. Using your own account through
+    this gateway for yourself matches how the Codex CLI uses it; pooling several people's or many
+    ChatGPT accounts behind one endpoint is a different matter. Keep Codex use personal.
 9. **Usage counters.** The tool counts turns it sends; kimi.com's own quota (for browser accounts) is not
    readable, so `most_remaining` routing only has real data for Kimi Code accounts. Acceptable?
