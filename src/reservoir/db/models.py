@@ -97,6 +97,8 @@ class PoolState(Base):
     target_active_n: Mapped[int] = mapped_column(Integer, default=20)
     # Warm Kimi Code token sessions (cheap: no browser).
     target_active_code_n: Mapped[int] = mapped_column(Integer, default=20)
+    # Targets for any other adapter type, e.g. {"codex": 5, "demo": 3}.
+    targets_json: Mapped[dict] = mapped_column(JSON, default=dict)
     kill_switch: Mapped[bool] = mapped_column(Boolean, default=False)
     kill_reason: Mapped[str] = mapped_column(String(255), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

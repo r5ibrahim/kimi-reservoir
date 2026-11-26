@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .adapters import AdapterDeps
 from .adapters.browser import BrowserOptions, BrowserRuntime
+from .adapters.codex import CodexConfig
 from .adapters.kimi_code import KimiCodeConfig
 from .adapters.selectors import SelectorConfig
 from .crypto import Cipher, get_cipher
@@ -58,6 +59,15 @@ def build_runtime(settings: Settings, cipher: Cipher | None = None, headless: bo
             client_id=settings.kimi_code_client_id,
             cli_version=settings.kimi_code_cli_version,
             model=settings.kimi_code_model,
+        ),
+        codex_config=CodexConfig(
+            issuer=settings.codex_issuer,
+            client_id=settings.codex_client_id,
+            base_url=settings.codex_base_url,
+            client_version=settings.codex_client_version,
+            default_model=settings.codex_model,
+            reasoning_effort=settings.codex_reasoning_effort,
+            login_timeout_s=settings.login_timeout_s,
         ),
     )
     notifier = Notifier(settings.webhook_url, settings.desktop_notifications)

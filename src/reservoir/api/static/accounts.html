@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts · kimi-reservoir</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page">
+<header class="topnav">
+  <div class="brand"><span class="dot good" id="liveDot"></span> kimi-reservoir</div>
+  <nav>
+    <a href="/ui">Chat</a>
+    <a href="/accounts" class="active">Accounts</a>
+    <a href="/dashboard">Dashboard</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <section class="intro">
+    <h1>Accounts</h1>
+    <p class="muted">Every account you add is stored in the reservoir database with its session encrypted.
+      The router uses them as needed: one turn per account at a time, skipping accounts that are cooling down or need a login.
+      You always sign in on the real site yourself. This app never sees your password.</p>
+  </section>
+
+  <section class="card" id="addCard">
+    <h2>Add an account</h2>
+    <div class="kinds" id="kinds" role="radiogroup" aria-label="Account type"></div>
+    <form id="addForm" class="form-grid">
+      <label>Label <span class="muted">(optional)</span>
+        <input id="label" placeholder="auto, e.g. codex-01" pattern="[A-Za-z0-9._-]{1,64}">
+      </label>
+      <label>Email <span class="muted">(optional, for your reference)</span>
+        <input id="email" type="email" placeholder="you@example.com" autocomplete="off">
+      </label>
+      <label id="methodRow" hidden>Sign-in method
+        <select id="method">
+          <option value="device">Device code: open a link, type a code (recommended)</option>
+          <option value="browser">Browser on this computer (localhost callback)</option>
+        </select>
+      </label>
+      <div class="form-actions"><button class="btn primary" id="addBtn">Add &amp; sign in</button></div>
+    </form>
+  </section>
+
+  <section class="card job" id="jobCard" hidden aria-live="polite">
+    <div class="job-head">
+      <h2 id="jobTitle">Signing in…</h2>
+      <span class="pill" id="jobStatus">starting</span>
+    </div>
+    <p id="jobHint" class="muted"></p>
+    <div id="jobCodeBox" class="code-box" hidden>
+      <div class="muted small">One-time code</div>
+      <div class="code" id="jobCode"></div>
+      <button class="btn small" id="copyCode" type="button">Copy code</button>
+    </div>
+    <p id="jobLinkRow" hidden><a class="btn primary" id="jobLink" target="_blank" rel="noopener">Open sign-in page ↗</a>
+      <span class="muted small" id="jobLinkText"></span></p>
+    <p id="jobMessage"></p>
+    <div id="jobDone" hidden>
+      <button class="btn primary" id="jobTest" type="button">Send a test message</button>
+      <span id="jobTestOut" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row-head">
+      <h2>Your accounts <span class="muted" id="count"></span></h2>
+      <input id="filter" placeholder="filter…" aria-label="filter accounts">
+    </div>
+    <div class="table-wrap flat">
+      <table id="accounts">
+        <thead><tr><th>Account</th><th>Type</th><th>Status</th><th class="num">Today</th><th>Last used</th><th>Last error</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="/static/common.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const KIND_INFO = {
+  demo: {icon: '🧪', blurb: 'Simulated account. Test the whole app with no real login.'},
+  codex: {icon: '🟢', blurb: 'Your ChatGPT Plus/Pro account via the official Codex sign-in.'},
+  kimi_code: {icon: '🌙', blurb: 'Kimi Code via the official device sign-in.'},
+  browser: {icon: '🌐', blurb: 'kimi.com chat in its own browser profile. Opens a window to log in.'},
+};
+let kind = 'demo', adapters = [], snap = null, currentJob = null, pollTimer = null;
+const testOut = {};
+
+async function loadAdapters() {
+  const r = await api('/api/adapters');
+  adapters = await r.json();
+  const order = ['demo', 'codex', 'kimi_code', 'browser'];
+  adapters.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  $('#kinds').innerHTML = adapters.map(a => `
+    <button type="button" class="kind ${a.kind === kind ? 'on' : ''}" role="radio" aria-checked="${a.kind === kind}" data-kind="${a.kind}">
+      <span class="kind-icon">${KIND_INFO[a.kind]?.icon || '•'}</span>
+      <span class="kind-name">${esc(a.label)}</span>
+      <span class="kind-blurb">${esc(KIND_INFO[a.kind]?.blurb || '')}</span>
+    </button>`).join('');
+  $('#kinds').querySelectorAll('.kind').forEach(b => b.onclick = () => { kind = b.dataset.kind; loadAdaptersRender(); });
+  loadAdaptersRender();
+}
+function loadAdaptersRender() {
+  $('#kinds').querySelectorAll('.kind').forEach(b => { const on = b.dataset.kind === kind; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  $('#methodRow').hidden = kind !== 'codex';
+  $('#label').placeholder = `auto, e.g. ${({browser: 'kimi', kimi_code: 'kimicode'}[kind] || kind)}-01`;
+}
+
+$('#addForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('#addBtn').disabled = true;
+  try {
+    const body = {adapter: kind, label: $('#label').value.trim(), email: $('#email').value.trim(), method: kind === 'codex' ? $('#method').value : 'device'};
+    const r = await api('/api/accounts', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!r.ok) { alert(j.detail || 'Could not add account'); return; }
+    $('#label').value = ''; $('#email').value = '';
+    showJob(j);
+  } finally { $('#addBtn').disabled = false; }
+};
+
+function showJob(job) {
+  currentJob = job;
+  $('#jobCard').hidden = false;
+  renderJob(job);
+  $('#jobCard').scrollIntoView({behavior: 'smooth', block: 'center'});
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    const r = await api(`/api/login-jobs/${job.id}`);
+    if (!r.ok) return;
+    const j = await r.json(); currentJob = j; renderJob(j);
+    if (j.status === 'done' || j.status === 'failed') { clearInterval(pollTimer); refresh(); }
+  }, 1200);
+}
+function renderJob(j) {
+  $('#jobTitle').textContent = `${j.kind === 'relogin' ? 'Signing in again' : 'Adding'}: ${j.label}`;
+  const cls = {done: 'good', failed: 'bad', waiting_for_you: 'warn', checking: ''}[j.status] || '';
+  $('#jobStatus').className = `pill ${cls}`;
+  $('#jobStatus').textContent = {waiting_for_you: 'waiting for you', checking: 'checking session'}[j.status] || j.status;
+  $('#jobHint').textContent = j.status === 'done' ? '' : j.hint;
+  $('#jobCodeBox').hidden = !j.user_code || j.status === 'done';
+  $('#jobCode').textContent = j.user_code || '';
+  const showLink = !!j.url && j.status !== 'done' && j.status !== 'failed';
+  $('#jobLinkRow').hidden = !showLink;
+  if (showLink) { $('#jobLink').href = j.url; $('#jobLinkText').textContent = j.url.length > 70 ? j.url.slice(0, 70) + '…' : j.url; }
+  $('#jobMessage').textContent = j.message || (j.status === 'starting' ? 'Starting the official sign-in flow…' : '');
+  $('#jobMessage').className = j.status === 'failed' ? 'bad' : j.status === 'done' ? 'good' : '';
+  $('#jobDone').hidden = j.status !== 'done';
+}
+$('#copyCode').onclick = () => navigator.clipboard?.writeText($('#jobCode').textContent);
+$('#jobTest').onclick = () => testAccount(currentJob.label, $('#jobTestOut'), $('#jobTest'));
+
+async function testAccount(label, outEl, btn) {
+  if (btn) { btn.disabled = true; }
+  outEl.className = 'muted'; outEl.textContent = 'sending…';
+  try {
+    const r = await api(`/api/accounts/${encodeURIComponent(label)}/test`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const j = await r.json();
+    if (j.ok) { outEl.className = 'good'; outEl.textContent = `✓ answered in ${j.seconds}s: "${j.text.slice(0, 200)}"`; }
+    else { outEl.className = 'bad'; outEl.textContent = `✗ ${j.error}: ${j.message}`; }
+    testOut[label] = {cls: outEl.className, text: outEl.textContent};
+  } catch (e) { outEl.className = 'bad'; outEl.textContent = String(e); }
+  finally { if (btn) btn.disabled = false; refresh(); }
+}
+
+function statusPill(a) {
+  const cls = {active: 'good', idle: '', cooling_down: 'warn', needs_login: 'bad', disabled: 'muted'}[a.status] ?? '';
+  let t = a.status.replace('_', ' ');
+  if (a.status === 'needs_login' && a.status_reason === 'onboarding') t = 'signing in…';
+  if (a.live && a.status === 'active') t = a.inflight ? 'busy' : 'ready';
+  return `<span class="pill ${cls}" title="${esc(a.status_reason)}">${esc(t)}</span>` +
+    (a.cooldown_remaining_s ? ` <span class="small warn">${fmtDur(a.cooldown_remaining_s)}</span>` : '');
+}
+
+function render() {
+  if (!snap) return;
+  const f = $('#filter').value.toLowerCase();
+  const rows = snap.accounts.filter(a => !f || (a.label + a.email + a.adapter + a.status).toLowerCase().includes(f));
+  $('#count').textContent = `(${snap.total})`;
+  const kindName = (k) => ({demo: 'Demo', codex: 'ChatGPT/Codex', kimi_code: 'Kimi Code', browser: 'Kimi chat'}[k] || k);
+  $('#accounts tbody').innerHTML = rows.map(a => {
+    const canLogin = a.status !== 'disabled';
+    return `<tr data-label="${esc(a.label)}">
+      <td><strong>${esc(a.label)}</strong><div class="sub">${esc(a.email || '')}${a.plan_tier ? ' · ' + esc(a.plan_tier) : ''}</div></td>
+      <td>${KIND_INFO[a.adapter]?.icon || ''} ${kindName(a.adapter)}</td>
+      <td>${statusPill(a)}</td>
+      <td class="num">${a.msgs_today}</td>
+      <td>${a.last_used_at ? fmtAgo(a.last_used_at) : '<span class="muted">never</span>'}</td>
+      <td class="err" title="${esc(a.last_error)}">${esc((a.last_error || '').slice(0, 50))}</td>
+      <td class="actions">
+        <button class="btn small" data-act="test">Test</button>
+        ${canLogin ? `<button class="btn small" data-act="login">${a.status === 'needs_login' ? 'Sign in' : 'Re-login'}</button>` : ''}
+        <button class="btn small" data-act="health">Check</button>
+        ${a.status === 'disabled' ? '<button class="btn small" data-act="enable">Enable</button>' : '<button class="btn small" data-act="disable">Disable</button>'}
+        <button class="btn small ghost-danger" data-act="remove" title="Remove account">✕</button>
+      </td></tr>
+      <tr class="test-row" data-test-for="${esc(a.label)}" ${testOut[a.label] ? '' : 'hidden'}><td colspan="7"><span class="${testOut[a.label]?.cls || 'muted'}">${esc(testOut[a.label]?.text || '')}</span></td></tr>`;
+  }).join('') || `<tr><td colspan="7" class="empty-cell">No accounts yet. Pick <strong>Demo</strong> above to try the app right away, or <strong>ChatGPT/Codex</strong> to attach your Plus account.</td></tr>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const label = b.closest('tr').dataset.label;
+  const act = b.dataset.act;
+  if (act === 'test') {
+    const row = document.querySelector(`tr[data-test-for="${CSS.escape(label)}"]`);
+    row.hidden = false;
+    return testAccount(label, row.querySelector('span'), b);
+  }
+  if (act === 'login') {
+    const a = snap.accounts.find(x => x.label === label);
+    let method = 'device';
+    if (a.adapter === 'codex' && !confirm('Use device-code sign-in? (Cancel = browser sign-in on this computer)')) method = 'browser';
+    const r = await api(`/api/accounts/${encodeURIComponent(label)}/login`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({method})});
+    if (r.ok) showJob(await r.json());
+    return;
+  }
+  if (act === 'remove') {
+    if (!confirm(`Remove ${label}? Its saved session is deleted. This cannot be undone.`)) return;
+    await api(`/api/accounts/${encodeURIComponent(label)}`, {method: 'DELETE'});
+    return refresh();
+  }
+  b.disabled = true;
+  await api(`/api/accounts/${encodeURIComponent(label)}/${act}`, {method: 'POST'});
+  refresh();
+});
+$('#filter').oninput = render;
+
+async function refresh() {
+  try {
+    const r = await api('/api/pool');
+    if (r.ok) { snap = await r.json(); render(); $('#liveDot').className = 'dot ' + (snap.killed ? 'bad' : 'good'); }
+  } catch (_) { $('#liveDot').className = 'dot bad'; }
+}
+loadAdapters();
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

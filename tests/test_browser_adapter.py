@@ -90,11 +90,12 @@ async def run(ad, text="hello world", **kw):
 
 
 async def test_streams_reply_and_reports_remote_chat(adapter):
-    evs = await run(adapter)
+    words = " ".join(f"word{i}" for i in range(40))  # ~2.4 s of streaming at 60 ms/word
+    evs = await run(adapter, words)
     deltas = [e.text for e in evs if isinstance(e, TextDelta)]
     done = evs[-1]
     assert isinstance(done, Done)
-    assert done.full_text == "Echo: hello world"
+    assert done.full_text == "Echo: " + words
     assert "".join(deltas) == done.full_text
     assert len(deltas) >= 2  # really streamed, not one blob
     refs = [e for e in evs if isinstance(e, RemoteRef)]

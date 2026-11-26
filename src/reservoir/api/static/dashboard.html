@@ -7,10 +7,15 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="dash">
-<header class="dash-top">
-  <div class="brand"><span class="dot" id="liveDot"></span> kimi-reservoir · dashboard</div>
-  <nav><a class="nav-link" href="/ui">Chat →</a></nav>
+<header class="topnav">
+  <div class="brand"><span class="dot good" id="liveDot"></span> kimi-reservoir</div>
+  <nav>
+    <a href="/ui">Chat</a>
+    <a href="/accounts">Accounts</a>
+    <a href="/dashboard" class="active">Dashboard</a>
+  </nav>
 </header>
+<div class="dash-body">
 
 <div id="killBanner" class="kill-banner" hidden>
   KILL SWITCH ENGAGED: <span id="killReason"></span>. No automation is running.
@@ -19,7 +24,7 @@
 
 <section class="stats" aria-label="Pool summary">
   <div class="stat"><div class="k">Live browser contexts</div><div class="v" id="sLiveB">–</div><div class="s" id="sTargetB"></div></div>
-  <div class="stat"><div class="k">Warm Kimi Code tokens</div><div class="v" id="sLiveC">–</div><div class="s" id="sTargetC"></div></div>
+  <div class="stat"><div class="k">Live token accounts</div><div class="v" id="sLiveC">–</div><div class="s" id="sTargetC"></div></div>
   <div class="stat"><div class="k">Reservoir</div><div class="v" id="sTotal">–</div><div class="s">accounts total</div></div>
   <div class="stat"><div class="k">Routable now</div><div class="v" id="sRoutable">–</div><div class="s">active or idle, unleased</div></div>
   <div class="stat"><div class="k">In flight</div><div class="v" id="sInflight">–</div><div class="s">turns being served</div></div>
@@ -29,7 +34,7 @@
 <section class="controls-bar">
   <form id="scaleForm" class="inline">
     <label>Active set
-      <select id="scaleKind"><option value="browser">browser</option><option value="kimi_code">kimi_code</option></select>
+      <select id="scaleKind"><option value="browser">browser</option><option value="kimi_code">kimi_code</option><option value="codex">codex</option><option value="demo">demo</option></select>
     </label>
     <input id="scaleN" type="number" min="0" max="1000" style="width:5em" aria-label="target size">
     <button class="btn">Scale</button>
@@ -60,6 +65,7 @@
   </div>
 </section>
 
+</div>
 <script src="/static/common.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -80,8 +86,8 @@ function render() {
   $('#killReason').textContent = snap.kill_reason || '';
   $('#sLiveB').textContent = snap.live_by_kind.browser;
   $('#sTargetB').textContent = `target ${snap.targets.browser}`;
-  $('#sLiveC').textContent = snap.live_by_kind.kimi_code;
-  $('#sTargetC').textContent = `target ${snap.targets.kimi_code}`;
+  $('#sLiveC').textContent = (snap.live_by_kind.kimi_code || 0) + (snap.live_by_kind.codex || 0) + (snap.live_by_kind.demo || 0);
+  $('#sTargetC').textContent = `kimi code ${snap.live_by_kind.kimi_code || 0} · codex ${snap.live_by_kind.codex || 0} · demo ${snap.live_by_kind.demo || 0}`;
   $('#sTotal').textContent = snap.total;
   $('#sRoutable').textContent = snap.routable;
   $('#sInflight').textContent = snap.inflight;
@@ -110,7 +116,7 @@ function render() {
       <td>${health}</td>
       <td class="err" title="${esc(a.last_error)}">${esc((a.last_error || '').slice(0, 60))}${a.last_error_at ? `<div class="sub">${fmtAgo(a.last_error_at)}</div>` : ''}</td>
       <td class="actions">${actions}</td></tr>`;
-  }).join('') || `<tr><td colspan="11" class="muted">No accounts yet. Add one with <code>pool add --label acct-01 --email you@example.com --adapter browser</code></td></tr>`;
+  }).join('') || `<tr><td colspan="11" class="muted">No accounts yet. <a href="/accounts">Add one on the Accounts page</a> (a Demo account works with no login).</td></tr>`;
   tickCooldowns();
 }
 

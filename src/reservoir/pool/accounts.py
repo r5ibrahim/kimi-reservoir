@@ -38,13 +38,23 @@ async def list_accounts() -> list[Account]:
 
 
 async def _run_login(rt: Runtime, row: Account, on_status: StatusFn, done_signal: Callable[[], Awaitable[bool]] | None,
-                     on_device_prompt: Callable[[str, str, int | None], Any] | None) -> None:
+                     on_device_prompt: Callable[[str, str | None, int | None], Any] | None,
+                     login_method: str = "device") -> None:
     adapter = build_adapter(handle_from_row(row), rt.deps)
     try:
-        if row.adapter == AdapterKind.KIMI_CODE:
-            await adapter.login_interactive(on_prompt=on_device_prompt)  # type: ignore[call-arg]
-        else:
+        if row.adapter == AdapterKind.BROWSER:
             await adapter.login_interactive(done_signal=done_signal, on_status=on_status)  # type: ignore[call-arg]
+        elif row.adapter == "codex":
+            await adapter.login_interactive(on_prompt=on_device_prompt, method=login_method)  # type: ignore[call-arg]
+            tok = getattr(adapter, "_tokens", None)
+            if tok is not None:  # fill in what ChatGPT told us about the account
+                async with session_scope() as s:
+                    r = await s.get(Account, row.id)
+                    if r is not None:
+                        r.email = r.email or tok.email
+                        r.plan_tier = r.plan_tier or tok.plan
+        else:
+            await adapter.login_interactive(on_prompt=on_device_prompt)  # type: ignore[call-arg]
     finally:
         await adapter.close()
 
@@ -84,10 +94,13 @@ async def add_account(
     notes: str = "",
     on_status: StatusFn = print,
     done_signal: Callable[[], Awaitable[bool]] | None = None,
-    on_device_prompt: Callable[[str, str, int | None], Any] | None = None,
+    on_device_prompt: Callable[[str, str | None, int | None], Any] | None = None,
+    login_method: str = "device",
 ) -> HealthResult:
-    if adapter not in (AdapterKind.BROWSER, AdapterKind.KIMI_CODE):
-        raise ValueError("adapter must be 'browser' or 'kimi_code'")
+    from ..adapters import ADAPTER_KINDS
+
+    if adapter not in ADAPTER_KINDS:
+        raise ValueError(f"adapter must be one of {', '.join(ADAPTER_KINDS)}")
     if await get_account(label) is not None:
         raise AccountExists(label)
     async with session_scope() as s:
@@ -100,14 +113,14 @@ async def add_account(
             notes=notes,
             status=AccountStatus.NEEDS_LOGIN,
             status_reason="onboarding",
-            device_id=str(uuid.uuid4()) if adapter == AdapterKind.KIMI_CODE else None,
+            device_id=str(uuid.uuid4()) if adapter in (AdapterKind.KIMI_CODE, "codex") else None,
             session_path=str(rt.vault.archive_path(label)) if adapter == AdapterKind.BROWSER else None,
         )
         s.add(row)
         await s.flush()
         await s.refresh(row)
     try:
-        await _run_login(rt, row, on_status, done_signal, on_device_prompt)
+        await _run_login(rt, row, on_status, done_signal, on_device_prompt, login_method)
     except BaseException:
         async with session_scope() as s:
             await s.execute(delete(Account).where(Account.label == label))
@@ -125,8 +138,10 @@ async def relogin(
     *,
     on_status: StatusFn = print,
     done_signal: Callable[[], Awaitable[bool]] | None = None,
-    on_device_prompt: Callable[[str, str, int | None], Any] | None = None,
+    on_device_prompt: Callable[[str, str | None, int | None], Any] | None = None,
     wait_release_s: float = 30,
+    login_method: str = "device",
+    on_wait: Callable[[], Any] | None = None,
 ) -> HealthResult:
     row = await get_account(label)
     if row is None:
@@ -136,12 +151,14 @@ async def relogin(
         r.status, r.status_reason = AccountStatus.NEEDS_LOGIN, "re-login in progress"
     # If the server has it live, its reconcile loop will close it within a few seconds.
     deadline = time.monotonic() + wait_release_s
+    if on_wait is not None:
+        on_wait()  # e.g. kick the running pool so it closes the account now
     while (await get_account(label)).is_live:  # type: ignore[union-attr]
         if time.monotonic() > deadline:
             raise RuntimeError(f"{label} is still live in the running server; try again in a moment")
         await asyncio.sleep(1)
     row = await get_account(label)
-    await _run_login(rt, row, on_status, done_signal, on_device_prompt)  # type: ignore[arg-type]
+    await _run_login(rt, row, on_status, done_signal, on_device_prompt, login_method)  # type: ignore[arg-type]
     on_status("Login captured. Running health check...")
     res = await _health(rt, label)
     await _finish(label, res)

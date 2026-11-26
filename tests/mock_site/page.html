@@ -84,7 +84,7 @@ async function send() {
     if (mode === 'stall' && i === 3) return;   // stop button stays visible forever
     if (mode === 'midlimit' && i === 3) { toast('Usage limit reached. Resets at 09:00'); return; }
     md.textContent += (i ? ' ' : '') + words[i];
-    await new Promise(r => setTimeout(r, 30));
+    await new Promise(r => setTimeout(r, 60));
   }
   if (search) {
     const link = document.createElement('a'); link.href = 'https://example.org/source'; link.textContent = 'Source';

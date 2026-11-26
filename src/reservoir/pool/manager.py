@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 
-from ..adapters import AdapterDeps, build_adapter
+from ..adapters import ADAPTER_KINDS, AdapterDeps, build_adapter
 from ..adapters.base import (
     AccountHandle,
     HealthResult,
@@ -36,7 +36,6 @@ from .scheduling import AccountView, NoCapacity, backoff_until, choose, plan_sca
 
 log = logging.getLogger(__name__)
 
-ADAPTER_KINDS = ("browser", "kimi_code")
 CIRCUIT_BREAKER_ERRORS = 3
 
 
@@ -55,6 +54,22 @@ class LiveAccount:
     draining: bool = False
     current_task: str = ""
     since: float = field(default_factory=time.monotonic)
+
+
+def targets_from_state(st: PoolState, default: int) -> dict[str, int]:
+    extra = st.targets_json or {}
+    out = {k: int(extra.get(k, default)) for k in ADAPTER_KINDS}
+    out["browser"], out["kimi_code"] = st.target_active_n, st.target_active_code_n
+    return out
+
+
+def set_target_on_state(st: PoolState, kind: str, n: int) -> None:
+    if kind == "browser":
+        st.target_active_n = n
+    elif kind == "kimi_code":
+        st.target_active_code_n = n
+    else:
+        st.targets_json = {**(st.targets_json or {}), kind: n}
 
 
 def handle_from_row(a: Account) -> AccountHandle:
@@ -93,7 +108,7 @@ class Pool:
         self.notifier = notifier or Notifier()
         self.live: dict[int, LiveAccount] = {}
         self.views: dict[int, AccountView] = {}
-        self.targets: dict[str, int] = {"browser": settings.active_n, "kimi_code": settings.active_n}
+        self.targets: dict[str, int] = {k: settings.active_n for k in ADAPTER_KINDS}
         self._cond = asyncio.Condition()
         self._busy_ids: set[int] = set()  # waking / sleeping / health-checking
         self._killed = asyncio.Event()
@@ -188,7 +203,7 @@ class Pool:
                 st = await s.get(PoolState, 1)
                 db_kill = bool(st and st.kill_switch)
                 if st:
-                    self.targets = {"browser": st.target_active_n, "kimi_code": st.target_active_code_n}
+                    self.targets = targets_from_state(st, self.settings.active_n)
             file_kill = self.settings.kill_file.exists()
             if (db_kill or file_kill) and not self._killed.is_set():
                 await self.kill("KILL file present" if file_kill else ((st.kill_reason if st else "") or "kill flag in DB"), persist=False)
@@ -315,10 +330,12 @@ class Pool:
 
     # ================================================================ routing
 
-    def candidates(self, kind: str, lease_id: str | None, now: datetime) -> list[AccountView]:
+    def candidates(
+        self, kind: str, lease_id: str | None, now: datetime, only_id: int | None = None
+    ) -> list[AccountView]:
         out = []
         for aid, la in self.live.items():
-            if la.kind != kind:
+            if la.kind != kind or (only_id is not None and aid != only_id):
                 continue
             v = self._view(aid)
             if v is not None and routable(v, now, lease_id):
@@ -344,13 +361,15 @@ class Pool:
         lease_id: str | None = None,
         timeout: float | None = None,
         task_label: str = "",
+        only_id: int | None = None,
     ) -> AsyncIterator[LiveAccount]:
         timeout = self.settings.acquire_timeout_s if timeout is None else timeout
         deadline = time.monotonic() + timeout
         async with self._cond:
             while True:
                 self.check_killed()
-                pick = choose(self.candidates(kind, lease_id, utcnow()), strategy, sticky_id=sticky_id, exclude=exclude)
+                cands = self.candidates(kind, lease_id, utcnow(), only_id)
+                pick = choose(cands, strategy, sticky_id=sticky_id, exclude=exclude)
                 if pick is not None:
                     la = self.live[pick.id]
                     la.inflight += 1
@@ -498,10 +517,7 @@ class Pool:
     async def set_target(self, n: int, kind: str = "browser") -> None:
         async with session_scope() as s:
             st = await s.get(PoolState, 1)
-            if kind == "kimi_code":
-                st.target_active_code_n = n
-            else:
-                st.target_active_n = n
+            set_target_on_state(st, kind, n)
         self.targets[kind] = n
         await self.notifier.record("scale", f"{kind} active set -> {n}")
         self.kick()

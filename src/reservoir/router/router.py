@@ -33,6 +33,9 @@ from .recap import build_recap
 
 log = logging.getLogger(__name__)
 
+#: adapters that receive the full history on every turn (no remote chat state, no recap needed)
+STATELESS_KINDS = {"kimi_code", "codex"}
+
 
 # ----------------------------------------------------------------------------- request / events
 
@@ -54,6 +57,8 @@ class TurnRequest:
     attachments: list[Attachment] = field(default_factory=list)
     options: dict[str, Any] = field(default_factory=dict)
     task_label: str = ""
+    #: route only to this account (account test button); no failover
+    pin_account_id: int | None = None
 
 
 @dataclass
@@ -174,7 +179,7 @@ class Router:
 
         attempts: list[dict] = []
         tried: set[int] = set()
-        for attempt in range(1, self.max_attempts + 1):
+        for attempt in range(1, (1 if req.pin_account_id else self.max_attempts) + 1):
             try:
                 acquire = self.pool.acquire(
                     kind=kind,
@@ -183,6 +188,8 @@ class Router:
                     exclude=tried,
                     lease_id=req.lease_id,
                     task_label=req.task_label or f"conv {conv_id[:8]}",
+                    only_id=req.pin_account_id,
+                    timeout=10 if req.pin_account_id else None,
                 )
                 async with acquire as la:
                     tried.add(la.id)
@@ -305,8 +312,8 @@ class Router:
         req: TurnRequest,
     ) -> ConversationRef:
         history = convs.to_history(prior)
-        if kind == "kimi_code":
-            # Stateless API: send the whole master history, exactly like the CLI does.
+        if kind in STATELESS_KINDS:
+            # Stateless API: send the whole master history, exactly like the official CLIs do.
             return ConversationRef(conv_id, history=history, model=req.model, options=req.options)
         binding = await convs.get_binding(conv_id, account_id)
         if binding and binding.remote_ref:

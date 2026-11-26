@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     kimi_code_cli_version: str = "2.8.0"
     kimi_code_model: str = "kimi-for-coding"
 
+    codex_issuer: str = "https://auth.openai.com"
+    codex_client_id: str = "app_EMoamEEZ73f0CkXaXp7hrann"
+    codex_base_url: str = "https://chatgpt.com/backend-api/codex"
+    codex_client_version: str = "0.171.0"
+    codex_model: str = "gpt-6.2-sol"
+    codex_reasoning_effort: str = "low"
+
     webhook_url: str = ""
     desktop_notifications: bool = False
     low_capacity_threshold: int = 5

@@ -31,7 +31,8 @@ def sse_payloads(text: str) -> list:
 
 async def test_models(client):
     r = await client.get("/v1/models")
-    assert {m["id"] for m in r.json()["data"]} == {"kimi", "kimi-search", "kimi-for-coding"}
+    ids = {m["id"] for m in r.json()["data"]}
+    assert {"kimi", "kimi-search", "kimi-for-coding", "codex", "demo"} <= ids
 
 
 async def test_streaming_completion(client):

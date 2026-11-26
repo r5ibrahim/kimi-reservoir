@@ -7,11 +7,18 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="chat">
+<header class="topnav">
+  <div class="brand"><span class="dot good" id="liveDot"></span> kimi-reservoir</div>
+  <nav>
+    <a href="/ui" class="active">Chat</a>
+    <a href="/accounts">Accounts</a>
+    <a href="/dashboard">Dashboard</a>
+  </nav>
+</header>
+<div class="chat-shell">
 <aside class="sidebar">
-  <div class="brand"><span class="dot"></span> kimi-reservoir</div>
   <button id="newChat" class="btn primary wide">+ New chat</button>
   <nav id="convList" class="conv-list" aria-label="Conversations"></nav>
-  <a class="nav-link" href="/dashboard">Dashboard →</a>
 </aside>
 
 <main class="main">
@@ -19,11 +26,7 @@
     <h1 id="title">New chat</h1>
     <div class="controls">
       <label>Model
-        <select id="model">
-          <option value="kimi">kimi (chat)</option>
-          <option value="kimi-search">kimi-search</option>
-          <option value="kimi-for-coding">kimi-for-coding</option>
-        </select>
+        <select id="model"></select>
       </label>
       <label class="check"><input type="checkbox" id="webSearch"> Web search</label>
     </div>
@@ -42,6 +45,7 @@
     </div>
   </form>
 </main>
+</div>
 
 <script src="/static/common.js"></script>
 <script>
@@ -174,6 +178,20 @@ $('#composer').onsubmit = async (e) => {
   }
 };
 
+async function loadModels() {
+  const r = await api('/v1/models');
+  if (!r.ok) return;
+  const list = (await r.json()).data;
+  const sel = $('#model'), prev = sel.value;
+  sel.innerHTML = list.map(m => `<option value="${esc(m.id)}" ${m.accounts ? '' : 'disabled'}>${esc(m.id)}: ${esc(m.description)}${m.accounts ? ` (${m.accounts} account${m.accounts > 1 ? 's' : ''})` : ' (no accounts)'}</option>`).join('');
+  const usable = list.filter(m => m.accounts);
+  sel.value = usable.some(m => m.id === prev) ? prev : (usable[0]?.id || list[0]?.id);
+  if (!usable.length) {
+    $('#messages').innerHTML = '<div class="empty">No accounts yet. <a href="/accounts">Add one on the Accounts page</a> (try a Demo account first).</div>';
+  }
+}
+
+loadModels();
 loadConversations();
 </script>
 </body>

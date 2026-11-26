@@ -20,8 +20,9 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from ..adapters import ADAPTER_KINDS, ADAPTER_LABELS
 from ..adapters.base import Attachment
 from ..db import Account, Event, Message, init_engine, session_scope
 from ..db.models import AccountStatus
@@ -33,13 +34,16 @@ from ..router import conversations as convs
 from ..router.batch import expand, run_batch
 from ..router.router import ClientMessage, Delta, ErrorEvent, Final, Router, Started, TurnRequest
 from ..settings import Settings, get_settings
+from .login_jobs import LoginJobs
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 MODELS = [
-    ("kimi", "kimi.com chat (browser accounts)"),
-    ("kimi-search", "kimi.com chat with web search on"),
-    ("kimi-for-coding", "Kimi Code (device-login accounts)"),
+    ("kimi", "browser", "kimi.com chat"),
+    ("kimi-search", "browser", "kimi.com chat, web search requested"),
+    ("kimi-for-coding", "kimi_code", "Kimi Code"),
+    ("codex", "codex", "ChatGPT / Codex (default model of the account)"),
+    ("demo", "demo", "Simulated replies for testing"),
 ]
 NO_CACHE = {"Cache-Control": "no-cache"}
 ERROR_STATUS = {
@@ -93,6 +97,30 @@ class LeaseRequest(BaseModel):
     ttl_s: int = Field(default=3600, ge=10)
     holder: str = ""
     note: str = ""
+
+
+class AddAccountRequest(BaseModel):
+    adapter: str
+    label: str = ""
+    email: str = ""
+    plan_tier: str = ""
+    method: str = "device"  # codex: device | browser
+
+
+class ReloginRequest(BaseModel):
+    method: str = "device"
+
+
+class TestRequest(BaseModel):
+    prompt: str = "Reply with one short sentence confirming you are working."
+
+
+class PatchAccountRequest(BaseModel):
+    email: str | None = None
+    plan_tier: str | None = None
+    notes: str | None = None
+    tags: list[str] | None = None
+    max_inflight: int | None = Field(default=None, ge=1, le=8)
 
 
 class RenewRequest(BaseModel):
@@ -184,9 +212,17 @@ def create_app(
     pool: Pool | None = None,
     router: Router | None = None,
     manage_lifecycle: bool = True,
+    runtime: Any = None,
 ) -> FastAPI:
     settings = settings or get_settings()
-    state: dict[str, Any] = {"pool": pool, "router": router}
+    state: dict[str, Any] = {"pool": pool, "router": router, "runtime": runtime, "jobs": None}
+
+    def _jobs() -> LoginJobs:
+        if state["jobs"] is None:
+            if state["runtime"] is None:
+                raise HTTPException(503, "runtime not ready")
+            state["jobs"] = LoginJobs(state["runtime"], on_change=lambda: state["pool"] and state["pool"].kick())
+        return state["jobs"]
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -216,10 +252,13 @@ def create_app(
                 p, strategy=settings.routing_strategy, max_attempts=settings.max_attempts,
                 recap_budget=settings.recap_char_budget,
             )
-            log.info("gateway ready on http://%s:%s (dashboard: /dashboard, chat: /ui)", settings.host, settings.port)
+            log.info("gateway ready on http://%s:%s  (chat: /ui  accounts: /accounts  dashboard: /dashboard)",
+                     settings.host, settings.port)
         try:
             yield
         finally:
+            if state["jobs"] is not None:
+                await state["jobs"].stop()
             if manage_lifecycle:
                 with suppress(Exception):
                     await state["pool"].stop()
@@ -260,10 +299,21 @@ def create_app(
 
     @app.get("/v1/models", dependencies=[Depends(auth)])
     async def models() -> dict:
-        return {
-            "object": "list",
-            "data": [{"id": m, "object": "model", "owned_by": "kimi-reservoir", "description": d} for m, d in MODELS],
-        }
+        counts: dict[str, int] = {}
+        p = state["pool"]
+        if p is not None:
+            for v in p.views.values():
+                if v.status not in ("disabled",):
+                    counts[v.adapter] = counts.get(v.adapter, 0) + 1
+        data = [
+            {"id": m, "object": "model", "owned_by": "kimi-reservoir", "adapter": a, "description": d,
+             "accounts": counts.get(a, 0)}
+            for m, a, d in MODELS
+        ]
+        if counts.get("codex"):
+            data.append({"id": settings.codex_model, "object": "model", "owned_by": "kimi-reservoir",
+                         "adapter": "codex", "description": "ChatGPT / Codex", "accounts": counts["codex"]})
+        return {"object": "list", "data": data}
 
     def _turn_request(body: ChatRequest, conv_header: str | None, lease: str | None, strategy: str | None) -> TurnRequest:
         attachments: list[Attachment] = []
@@ -412,8 +462,8 @@ def create_app(
 
     @app.post("/api/pool/scale", dependencies=[Depends(auth)])
     async def pool_scale(body: ScaleRequest) -> dict:
-        if body.adapter not in ("browser", "kimi_code"):
-            raise HTTPException(400, "adapter must be browser or kimi_code")
+        if body.adapter not in ADAPTER_KINDS:
+            raise HTTPException(400, f"adapter must be one of {', '.join(ADAPTER_KINDS)}")
         await get_pool().set_target(body.n, body.adapter)
         return {"ok": True, "adapter": body.adapter, "n": body.n}
 
@@ -464,6 +514,95 @@ def create_app(
         if aid is None:
             raise HTTPException(404, f"no account {label}")
         return aid
+
+    # ------------------------------------------------------------------ account management (web UI)
+
+    @app.get("/api/adapters", dependencies=[Depends(auth)])
+    async def adapters() -> list[dict]:
+        methods = {"codex": ["device", "browser"], "kimi_code": ["device"], "browser": ["window"], "demo": ["instant"]}
+        return [{"kind": k, "label": ADAPTER_LABELS[k], "methods": methods[k]} for k in ADAPTER_KINDS]
+
+    @app.post("/api/accounts", dependencies=[Depends(auth)])
+    async def account_add(body: AddAccountRequest) -> dict:
+        if body.adapter not in ADAPTER_KINDS:
+            raise HTTPException(400, f"adapter must be one of {', '.join(ADAPTER_KINDS)}")
+        label = body.label.strip() or await _next_label(body.adapter)
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", label):
+            raise HTTPException(400, "label: letters, digits, . _ - only (max 64)")
+        async with session_scope() as s:
+            if (await s.execute(select(Account.id).where(Account.label == label))).first():
+                raise HTTPException(409, f"label {label} already exists")
+        job = _jobs().start_add(label=label, email=body.email.strip(), adapter=body.adapter,
+                                plan_tier=body.plan_tier, method=body.method)
+        return job.view()
+
+    async def _next_label(adapter: str) -> str:
+        prefix = {"browser": "kimi", "kimi_code": "kimicode", "codex": "codex", "demo": "demo"}[adapter]
+        async with session_scope() as s:
+            labels = set((await s.execute(select(Account.label))).scalars().all())
+        n = 1
+        while f"{prefix}-{n:02d}" in labels:
+            n += 1
+        return f"{prefix}-{n:02d}"
+
+    @app.get("/api/login-jobs/{job_id}", dependencies=[Depends(auth)])
+    async def login_job(job_id: str) -> dict:
+        job = _jobs().get(job_id)
+        if job is None:
+            raise HTTPException(404, "no such login job")
+        return job.view()
+
+    @app.post("/api/accounts/{label}/login", dependencies=[Depends(auth)])
+    async def account_relogin(label: str, body: ReloginRequest | None = None) -> dict:
+        await _account_id(label)
+        async with session_scope() as s:
+            adapter = (await s.execute(select(Account.adapter).where(Account.label == label))).scalar_one()
+        job = _jobs().start_relogin(label=label, adapter=adapter, method=(body or ReloginRequest()).method)
+        return job.view()
+
+    @app.post("/api/accounts/{label}/test", dependencies=[Depends(auth)])
+    async def account_test(label: str, body: TestRequest | None = None) -> dict:
+        aid = await _account_id(label)
+        async with session_scope() as s:
+            adapter = (await s.execute(select(Account.adapter).where(Account.label == label))).scalar_one()
+        model = {"browser": "kimi", "kimi_code": "kimi-for-coding", "codex": "codex", "demo": "demo"}[adapter]
+        prompt = (body or TestRequest()).prompt
+        t0 = time.monotonic()
+        out = await get_router().complete_turn(TurnRequest(
+            model=model, messages=[ClientMessage("user", prompt)], pin_account_id=aid,
+            task_label=f"test message ({label})",
+        ))
+        took = round(time.monotonic() - t0, 2)
+        if isinstance(out, Final):
+            return {"ok": True, "label": label, "text": out.text, "seconds": took, "conversation_id": out.conversation_id}
+        return {"ok": False, "label": label, "error": out.code, "message": out.message,
+                "partial_text": out.partial_text, "seconds": took}
+
+    @app.patch("/api/accounts/{label}", dependencies=[Depends(auth)])
+    async def account_patch(label: str, body: PatchAccountRequest) -> dict:
+        await _account_id(label)
+        fields = body.model_dump(exclude_none=True)
+        async with session_scope() as s:
+            row = (await s.execute(select(Account).where(Account.label == label))).scalar_one()
+            for k, v in fields.items():
+                setattr(row, k, v)
+        await get_pool().refresh_views()
+        get_pool().kick()
+        return {"label": label, **fields}
+
+    @app.delete("/api/accounts/{label}", dependencies=[Depends(auth)])
+    async def account_delete(label: str) -> dict:
+        aid = await _account_id(label)
+        pool = get_pool()
+        if aid in pool.live:
+            await pool._sleep(aid, drain=True)
+        async with session_scope() as s:
+            await s.execute(delete(Account).where(Account.id == aid))
+        if state["runtime"] is not None:
+            state["runtime"].vault.delete(label)
+        await pool.refresh_views()
+        await pool.notifier.record("account_removed", label)
+        return {"deleted": label}
 
     @app.post("/api/accounts/{label}/health", dependencies=[Depends(auth)])
     async def account_health(label: str) -> dict:
@@ -528,6 +667,10 @@ def create_app(
     @app.get("/ui", include_in_schema=False)
     async def ui() -> FileResponse:
         return FileResponse(STATIC / "chat.html", headers=NO_CACHE)
+
+    @app.get("/accounts", include_in_schema=False)
+    async def accounts_page() -> FileResponse:
+        return FileResponse(STATIC / "accounts.html", headers=NO_CACHE)
 
     @app.get("/dashboard", include_in_schema=False)
     async def dashboard() -> FileResponse:
