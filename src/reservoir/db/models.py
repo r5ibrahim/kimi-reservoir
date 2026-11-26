@@ -93,7 +93,10 @@ class PoolState(Base):
     __tablename__ = "pool_state"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Live browser contexts (the RAM-heavy part).
     target_active_n: Mapped[int] = mapped_column(Integer, default=20)
+    # Warm Kimi Code token sessions (cheap: no browser).
+    target_active_code_n: Mapped[int] = mapped_column(Integer, default=20)
     kill_switch: Mapped[bool] = mapped_column(Boolean, default=False)
     kill_reason: Mapped[str] = mapped_column(String(255), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

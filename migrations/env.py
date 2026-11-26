@@ -41,7 +41,31 @@ async def run_migrations_online() -> None:
     await engine.dispose()
 
 
+def _run_async(coro) -> None:
+    """Run even when called from inside a running event loop (server startup)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(coro)
+        return
+    import threading
+
+    err: list[BaseException] = []
+
+    def _t() -> None:
+        try:
+            asyncio.run(coro)
+        except BaseException as exc:  # pragma: no cover
+            err.append(exc)
+
+    th = threading.Thread(target=_t)
+    th.start()
+    th.join()
+    if err:
+        raise err[0]
+
+
 if context.is_offline_mode():
     run_migrations_offline()
 else:
-    asyncio.run(run_migrations_online())
+    _run_async(run_migrations_online())

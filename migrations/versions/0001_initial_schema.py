@@ -2,7 +2,6 @@
 
 Revision ID: 0001
 Revises: 
-Create Date: 2026-11-26 01:47:25.356357
 """
 from alembic import op
 import sqlalchemy as sa
@@ -71,6 +70,7 @@ def upgrade() -> None:
     op.create_table('pool_state',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('target_active_n', sa.Integer(), nullable=False),
+    sa.Column('target_active_code_n', sa.Integer(), nullable=False),
     sa.Column('kill_switch', sa.Boolean(), nullable=False),
     sa.Column('kill_reason', sa.String(length=255), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
