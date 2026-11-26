@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reservoir chat</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="chat">
+<aside class="sidebar">
+  <div class="brand"><span class="dot"></span> kimi-reservoir</div>
+  <button id="newChat" class="btn primary wide">+ New chat</button>
+  <nav id="convList" class="conv-list" aria-label="Conversations"></nav>
+  <a class="nav-link" href="/dashboard">Dashboard →</a>
+</aside>
+
+<main class="main">
+  <header class="topbar">
+    <h1 id="title">New chat</h1>
+    <div class="controls">
+      <label>Model
+        <select id="model">
+          <option value="kimi">kimi (chat)</option>
+          <option value="kimi-search">kimi-search</option>
+          <option value="kimi-for-coding">kimi-for-coding</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="webSearch"> Web search</label>
+    </div>
+  </header>
+
+  <section id="messages" class="messages" aria-live="polite">
+    <div class="empty">One virtual account. Ask anything; the router picks a real account per turn.</div>
+  </section>
+
+  <form id="composer" class="composer">
+    <div id="files" class="files"></div>
+    <div class="row">
+      <label class="btn ghost" title="Attach files">📎<input type="file" id="fileInput" multiple hidden></label>
+      <textarea id="input" rows="1" placeholder="Message (Enter to send, Shift+Enter for a new line)"></textarea>
+      <button id="send" class="btn primary" type="submit">Send</button>
+    </div>
+  </form>
+</main>
+
+<script src="/static/common.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+let convId = null, pendingFiles = [], busy = false;
+
+function md(text) {
+  // tiny, safe markdown: escape, then code blocks, inline code, bold, links
+  let h = esc(text);
+  h = h.replace(/```(\w*)\n([\s\S]*?)```/g, (_, l, c) => `<pre><code>${c}</code></pre>`);
+  h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  h = h.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return h.replace(/\n/g, '<br>');
+}
+
+function bubble(role, text, meta) {
+  $('.empty')?.remove();
+  const el = document.createElement('article');
+  el.className = `msg ${role}`;
+  el.innerHTML = `<div class="body"></div><div class="meta"></div>`;
+  el.querySelector('.body').innerHTML = md(text || '');
+  if (meta) el.querySelector('.meta').innerHTML = meta;
+  $('#messages').appendChild(el);
+  el.scrollIntoView({block: 'end'});
+  return el;
+}
+
+function metaFor(m) {
+  const bits = [];
+  const safeUrl = (u) => /^https?:\/\//i.test(u || '') ? esc(u) : '#';
+  if (m.account) bits.push(`via <span class="pill">${esc(m.account)}</span>`);
+  if (m.status && m.status !== 'complete') bits.push(`<span class="pill warn">${esc(m.status)}</span>`);
+  for (const c of (m.citations || [])) bits.push(`<a href="${safeUrl(c.url)}" target="_blank" rel="noopener">${esc((c.title || c.url).slice(0, 40))}</a>`);
+  for (const f of (m.files || m.attachments || [])) if (f.url) bits.push(`📄 <a href="${safeUrl(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>`);
+  return bits.join(' · ');
+}
+
+async function loadConversations() {
+  const r = await api('/api/conversations');
+  if (!r.ok) return;
+  const list = await r.json();
+  $('#convList').innerHTML = '';
+  for (const c of list) {
+    const a = document.createElement('a');
+    a.href = '#'; a.textContent = c.title || '(untitled)';
+    a.className = c.id === convId ? 'active' : '';
+    a.onclick = (e) => { e.preventDefault(); openConversation(c.id); };
+    $('#convList').appendChild(a);
+  }
+}
+
+async function openConversation(id) {
+  const r = await api(`/api/conversations/${id}`);
+  if (!r.ok) return;
+  const c = await r.json();
+  convId = c.id;
+  $('#title').textContent = c.title || 'Chat';
+  $('#model').value = c.model in {kimi:1,'kimi-search':1,'kimi-for-coding':1} ? c.model : 'kimi';
+  $('#messages').innerHTML = '';
+  for (const m of c.messages) {
+    if (m.role === 'system') continue;
+    bubble(m.role, m.content, m.role === 'assistant' ? metaFor(m) : (m.status === 'failed' ? '<span class="pill bad">not answered</span>' : ''));
+  }
+  loadConversations();
+}
+
+$('#newChat').onclick = () => {
+  convId = null; $('#title').textContent = 'New chat';
+  $('#messages').innerHTML = '<div class="empty">New conversation.</div>';
+  loadConversations();
+};
+
+$('#fileInput').onchange = async (e) => {
+  for (const f of e.target.files) {
+    const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(f); });
+    pendingFiles.push({name: f.name, data, image: f.type.startsWith('image/')});
+  }
+  e.target.value = '';
+  renderFiles();
+};
+function renderFiles() {
+  $('#files').innerHTML = pendingFiles.map((f, i) => `<span class="pill">${esc(f.name)} <a href="#" data-i="${i}">×</a></span>`).join(' ');
+  $('#files').querySelectorAll('a').forEach(a => a.onclick = (e) => { e.preventDefault(); pendingFiles.splice(+a.dataset.i, 1); renderFiles(); });
+}
+
+$('#input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer').requestSubmit(); }
+});
+$('#input').addEventListener('input', (e) => { e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight, 240) + 'px'; });
+
+$('#composer').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('#input').value.trim();
+  if (!text || busy) return;
+  busy = true; $('#send').disabled = true;
+  const parts = [{type: 'text', text}];
+  for (const f of pendingFiles) parts.push(f.image ? {type: 'image_url', image_url: {url: f.data}} : {type: 'file', file: {filename: f.name, file_data: f.data}});
+  bubble('user', text + (pendingFiles.length ? `\n📎 ${pendingFiles.map(f => f.name).join(', ')}` : ''));
+  $('#input').value = ''; pendingFiles = []; renderFiles();
+  const out = bubble('assistant', '', '<span class="muted">routing…</span>');
+  const headers = {'Content-Type': 'application/json'};
+  if (convId) headers['X-Conversation-Id'] = convId;
+  const body = {model: $('#model').value, stream: true, messages: [{role: 'user', content: parts.length > 1 ? parts : text}]};
+  if ($('#webSearch').checked) body.web_search = true;
+  let acc = '';
+  try {
+    const r = await api('/v1/chat/completions', {method: 'POST', headers, body: JSON.stringify(body)});
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      out.querySelector('.meta').innerHTML = `<span class="pill bad">${esc(err.error?.code || r.status)}</span> ${esc(err.error?.message || '')}`;
+      return;
+    }
+    convId = r.headers.get('X-Conversation-Id') || convId;
+    out.querySelector('.meta').innerHTML = `via <span class="pill">${esc(r.headers.get('X-Reservoir-Account') || '?')}</span> <span class="muted">streaming…</span>`;
+    for await (const data of sseEvents(r)) {
+      if (data.error) {
+        out.querySelector('.meta').innerHTML = `<span class="pill bad">${esc(data.error.code)}</span> ${esc(data.error.message)}`;
+        continue;
+      }
+      const ch = data.choices?.[0];
+      if (ch?.delta?.content) { acc += ch.delta.content; out.querySelector('.body').innerHTML = md(acc); out.scrollIntoView({block: 'end'}); }
+      if (data.reservoir) out.querySelector('.meta').innerHTML = metaFor(data.reservoir);
+    }
+  } catch (err) {
+    out.querySelector('.meta').innerHTML = `<span class="pill bad">network</span> ${esc(err)}`;
+  } finally {
+    busy = false; $('#send').disabled = false; loadConversations();
+  }
+};
+
+loadConversations();
+</script>
+</body>
+</html>

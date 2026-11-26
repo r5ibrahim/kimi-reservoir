@@ -607,7 +607,7 @@ def serve(host: str = typer.Option(None), port: int = typer.Option(None), reload
     s = get_settings()
     host = host or s.host
     port = port or s.port
-    if host not in ("127.0.0.1", "localhost", "::1") and not s.api_token:
+    if host not in ("127.0.0.1", "localhost", "::1") and not s.api_token and not s.allow_unauthenticated_bind:
         console.print("[red]Refusing to bind a non-loopback address without RESERVOIR_API_TOKEN.[/red]")
         raise typer.Exit(2)
     setup_logging(s.log_level)

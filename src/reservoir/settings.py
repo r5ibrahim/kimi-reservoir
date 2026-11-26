@@ -5,7 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -23,6 +22,9 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8787
     api_token: str = ""
+    # Docker: the app binds 0.0.0.0 inside the container while compose publishes the port on
+    # 127.0.0.1 only. Set this to true ONLY in that situation to allow running without a token.
+    allow_unauthenticated_bind: bool = False
 
     active_n: int = 20
     max_inflight_per_account: int = 1
@@ -57,8 +59,6 @@ class Settings(BaseSettings):
     recap_char_budget: int = 6000
     log_level: str = "INFO"
 
-    extra_lease_ttl_s: int = Field(default=0, description="grace added to lease expiry")
-
     @property
     def db_url(self) -> str:
         if self.database_url:
@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     @property
     def is_loopback(self) -> bool:
         return self.host in LOOPBACK_HOSTS
+
+    @property
+    def bind_is_safe(self) -> bool:
+        return self.is_loopback or bool(self.api_token) or self.allow_unauthenticated_bind
 
     def ensure_dirs(self) -> None:
         for d in (self.data_dir, self.sessions_dir, self.runtime_dir):
