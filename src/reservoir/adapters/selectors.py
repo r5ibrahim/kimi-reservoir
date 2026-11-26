@@ -49,6 +49,15 @@ class SelectorConfig:
                     raise ValueError(f"selectors: candidate {c!r} in '{key}' needs exactly one of {CANDIDATE_KINDS}")
                 if "within" in c and c["within"] not in self.locators:
                     raise ValueError(f"selectors: '{key}' within unknown key '{c['within']}'")
+                for field_name in ("name", "text", "label", "placeholder"):
+                    pat = c.get(field_name)
+                    if isinstance(pat, str) and "(?" in pat[1:] and re.search(r"\(\?[aiLmsux]+\)", pat[1:]):
+                        raise ValueError(
+                            f"selectors: '{key}' {field_name} {pat!r}: inline flags like (?i) are only "
+                            "allowed at the very start (Playwright evaluates these regexes in JavaScript)"
+                        )
+                    if isinstance(pat, str):
+                        _rx(pat)
         for pats in self.texts.values():
             for p in pats:
                 re.compile(p)
@@ -75,7 +84,17 @@ class SelectorConfig:
 
 
 def _rx(pattern: str) -> re.Pattern[str]:
-    return re.compile(pattern)
+    """Compile for Playwright, which re-creates the regex in JavaScript.
+
+    JS has no inline flags, so a leading "(?i)" (or "(?is)" etc.) becomes compile flags.
+    """
+    flags = 0
+    m = re.match(r"^\(\?([aiLmsux]+)\)", pattern)
+    if m:
+        for ch in m.group(1):
+            flags |= {"i": re.I, "m": re.M, "s": re.S}.get(ch, 0)
+        pattern = pattern[m.end():]
+    return re.compile(pattern, flags)
 
 
 def build_locator(scope: Any, cand: dict[str, Any]) -> Any:

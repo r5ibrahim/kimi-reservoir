@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock Kimi</title>
+<style>
+  body { font-family: sans-serif; margin: 0; display: flex; }
+  nav { width: 180px; padding: 10px; border-right: 1px solid #ddd; }
+  main { flex: 1; padding: 10px; }
+  .user { background: #eef; margin: 6px 0; padding: 6px; }
+  [data-testid="assistant-message"] { background: #efe; margin: 6px 0; padding: 6px; }
+  #composer { border: 1px solid #999; min-height: 40px; padding: 6px; }
+  #toast { background: #fdd; padding: 6px; }
+</style>
+</head>
+<body>
+<nav>
+  <button aria-label="New chat" id="newchat">New chat</button>
+  <!--AUTH-->
+</nav>
+<main>
+  <!--CHALLENGE-->
+  <div id="thread"></div>
+  <div class="toolbar">
+    <button role="switch" aria-checked="false" aria-label="Web search" id="search">Web search</button>
+    <label>Attach <input type="file" id="file" multiple style="display:none"></label>
+    <div id="uploads"></div>
+  </div>
+  <div contenteditable="true" role="textbox" aria-label="Message" id="composer"></div>
+  <button aria-label="Send" id="send">Send</button>
+  <button aria-label="Stop" id="stop" hidden>Stop</button>
+  <div id="toast" role="alert" hidden></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let files = [];
+$('#search').onclick = () => {
+  const on = $('#search').getAttribute('aria-checked') === 'true';
+  $('#search').setAttribute('aria-checked', on ? 'false' : 'true');
+};
+$('#file').onchange = (e) => {
+  files = [...e.target.files].map(f => f.name);
+  const p = document.createElement('div');
+  p.setAttribute('role', 'progressbar');
+  p.textContent = 'uploading…';
+  $('#uploads').appendChild(p);
+  setTimeout(() => { p.remove(); $('#uploads').textContent = files.join(', '); }, 400);
+};
+$('#newchat').onclick = () => { history.pushState({}, '', '/'); $('#thread').innerHTML = ''; };
+$('#composer').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$('#send').onclick = () => send();
+
+function toast(t) { $('#toast').textContent = t; $('#toast').hidden = false; }
+
+async function send() {
+  const text = $('#composer').innerText.trim();
+  if (!text) return;
+  $('#composer').innerText = '';
+  const u = document.createElement('div'); u.className = 'user'; u.textContent = text; $('#thread').appendChild(u);
+  const mode = await (await fetch('/__mode')).text();
+  if (mode === 'limit') { setTimeout(() => toast("You've reached your usage limit. Resets at 14:30"), 150); return; }
+  if (mode === 'error') { setTimeout(() => toast('Something went wrong. Please try again.'), 150); return; }
+  const a = document.createElement('div');
+  a.setAttribute('data-testid', 'assistant-message');
+  const md = document.createElement('div'); md.className = 'markdown'; a.appendChild(md);
+  if (mode === 'limit_inline') {
+    md.textContent = 'Usage limit reached. Try again in 2 hours.';
+    $('#thread').appendChild(a);
+    return;
+  }
+  if (mode === 'silent') return;  // never answers
+  if (!location.pathname.startsWith('/chat/')) history.pushState({}, '', '/chat/c' + Math.random().toString(36).slice(2, 10));
+  $('#thread').appendChild(a);
+  $('#send').hidden = true; $('#stop').hidden = false;
+  const search = $('#search').getAttribute('aria-checked') === 'true';
+  let reply = 'Echo: ' + text;
+  if (search) reply += ' [search on]';
+  if (files.length) reply += ' files: ' + files.join(', ');
+  files = []; $('#uploads').textContent = '';
+  const words = reply.split(' ');
+  for (let i = 0; i < words.length; i++) {
+    if (mode === 'stall' && i === 3) return;   // stop button stays visible forever
+    if (mode === 'midlimit' && i === 3) { toast('Usage limit reached. Resets at 09:00'); return; }
+    md.textContent += (i ? ' ' : '') + words[i];
+    await new Promise(r => setTimeout(r, 30));
+  }
+  if (search) {
+    const link = document.createElement('a'); link.href = 'https://example.org/source'; link.textContent = 'Source';
+    a.appendChild(link);
+    const f = document.createElement('a'); f.href = 'https://files.example.org/report.pdf'; f.textContent = 'report.pdf';
+    a.appendChild(f);
+  }
+  $('#stop').hidden = true; $('#send').hidden = false;
+  const copy = document.createElement('button'); copy.textContent = 'Copy'; a.appendChild(copy);
+}
+</script>
+</body>
+</html>
