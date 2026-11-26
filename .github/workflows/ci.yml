@@ -22,3 +22,50 @@ jobs:
         run: ruff check src tests
       - name: Test
         run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare .env
+        run: |
+          cp .env.example .env
+          KEY=$(python3 -c "import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
+          sed -i "s|^RESERVOIR_MASTER_KEY=.*|RESERVOIR_MASTER_KEY=${KEY}|" .env
+          sed -i "s|^RESERVOIR_ACTIVE_N=.*|RESERVOIR_ACTIVE_N=2|" .env
+      - name: Build image
+        run: docker compose build
+      - name: Start gateway
+        run: docker compose up -d reservoir
+      - name: Gateway answers
+        run: |
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8787/healthz && break; sleep 2; done
+          curl -sf http://127.0.0.1:8787/healthz
+          curl -sf http://127.0.0.1:8787/v1/models | grep -q kimi-for-coding
+          curl -sf http://127.0.0.1:8787/api/pool | grep -q '"killed": *false'
+          curl -sf http://127.0.0.1:8787/dashboard | grep -q dashboard
+      - name: CLI inside the container
+        run: |
+          docker compose exec -T reservoir pool list
+          docker compose exec -T reservoir pool scale 3
+          docker compose exec -T reservoir pool status
+          docker compose exec -T reservoir python -c "import playwright, reservoir; print('ok')"
+      - name: Chromium launches inside the image
+        run: |
+          docker compose exec -T reservoir python -c "
+          import asyncio
+          from playwright.async_api import async_playwright
+          async def m():
+              async with async_playwright() as p:
+                  b = await p.chromium.launch(); pg = await b.new_page(); await pg.set_content('<h1>ok</h1>')
+                  print(await pg.inner_text('h1')); await b.close()
+          asyncio.run(m())"
+      - name: noVNC login desktop boots
+        run: |
+          docker compose --profile login run -d --name login-smoke --service-ports login sleep 60
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:6080/vnc.html | grep -qi novnc
+          docker rm -f login-smoke
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color | tail -200
