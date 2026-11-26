@@ -1,0 +1,168 @@
+# =============================================================================
+# kimi.com UI selectors: the ONLY place the browser adapter learns about the page.
+# When the site changes, fix it here; no code change, no restart needed
+# (the server re-reads this file when its mtime changes).
+#
+# Each locator key is an ordered list of candidates; the first candidate that matches
+# a visible element wins. Prefer role/text candidates; CSS is a last-resort fallback.
+#
+# Candidate fields (pick ONE of: role, text, label, placeholder, testid, css):
+#   role:        ARIA role (button, textbox, link, switch, alert, dialog, ...)
+#   name:        regex for the accessible name (used with role)
+#   text:        regex matched against visible text
+#   label:       regex for aria-label / <label>
+#   placeholder: regex for placeholder / data-placeholder
+#   testid:      data-testid value
+#   css:         CSS selector (fallback only)
+#   nth:         first | last | <int>   (default first)
+#   within:      another locator key to scope the search
+#
+# Regexes are Python-style; a leading (?i) makes them case-insensitive.
+# Debug a selector live:   pool selectors-test --label acct-01 --key composer
+# =============================================================================
+
+site:
+  base_url: "https://www.kimi.com/"
+  new_chat_url: "https://www.kimi.com/"
+  # A URL that matches this regex is a persistent chat we can return to (sticky routing).
+  chat_url_pattern: "/chat/[A-Za-z0-9_-]+"
+  # Being redirected to a URL matching this means the session is logged out.
+  login_url_pattern: "(?i)/(login|signin|passport)"
+  # Fallback if no send button resolves.
+  send_with_enter: true
+
+locators:
+  composer:
+    - role: textbox
+    - placeholder: "(?i)ask|message|输入|问"
+    - css: "div[contenteditable='true']"
+    - css: "textarea"
+
+  send_button:
+    - role: button
+      name: "(?i)^(send|发送)$"
+    - label: "(?i)^(send|发送)$"
+    - css: ".send-button-container:not(.disabled)"
+
+  # Visible only while a reply is streaming.
+  stop_button:
+    - role: button
+      name: "(?i)(stop|停止)"
+    - label: "(?i)(stop|停止)"
+    - css: ".send-button-container.stop"
+
+  # Each assistant reply bubble. nth: last = the newest.
+  assistant_message:
+    - testid: assistant-message
+      nth: last
+    - css: ".chat-content-item-assistant"
+      nth: last
+    - css: "[data-role='assistant']"
+      nth: last
+
+  # Rendered markdown inside the newest assistant bubble (optional, improves text fidelity).
+  assistant_text:
+    - css: ".markdown, .markdown-container, .segment-content-box"
+      within: assistant_message
+      nth: last
+
+  # Appears under a finished reply (copy / regenerate actions).
+  done_marker:
+    - role: button
+      name: "(?i)^(copy|复制|regenerate|重新生成)$"
+      within: assistant_message
+
+  new_chat_button:
+    - role: link
+      name: "(?i)(new chat|新建会话|新对话)"
+    - role: button
+      name: "(?i)(new chat|新建会话|新对话)"
+
+  login_button:
+    - role: button
+      name: "(?i)^(log ?in|sign ?in|sign up|登录|注册)$"
+    - role: link
+      name: "(?i)^(log ?in|sign ?in|登录)$"
+
+  # Something only a logged-in user sees (avatar / account menu). Optional.
+  logged_in_marker:
+    - role: button
+      name: "(?i)(account|profile|my account|个人|用户)"
+    - css: ".user-info, .avatar"
+
+  web_search_toggle:
+    - role: switch
+      name: "(?i)(web search|search|联网搜索|联网)"
+    - role: button
+      name: "(?i)(web search|联网搜索|联网)"
+
+  file_input:
+    - css: "input[type='file']"
+
+  upload_pending:
+    - role: progressbar
+    - text: "(?i)(uploading|上传中|解析中)"
+
+  # Regions whose text is scanned for usage-limit / error / challenge messages.
+  notice_regions:
+    - role: alert
+    - role: alertdialog
+    - role: dialog
+    - role: status
+    - css: "[class*='toast'], [class*='notice'], [class*='banner'], [class*='limit']"
+
+  challenge_frame:
+    - css: "iframe[src*='captcha'], iframe[title*='challenge'], iframe[src*='geetest']"
+
+texts:
+  usage_limit:
+    - "(?i)usage limit"
+    - "(?i)reached (your|the) [a-z ]*limit"
+    - "(?i)(message|chat|daily|rate) limit (reached|exceeded)"
+    - "(?i)out of (messages|quota)"
+    - "(?i)upgrade to continue"
+    - "已达上限"
+    - "额度已用完"
+    - "次数已用完"
+    - "用量已达"
+  challenge:
+    - "(?i)verify (that )?you are (a )?human"
+    - "(?i)captcha"
+    - "(?i)security (check|verification)"
+    - "(?i)unusual activity"
+    - "人机验证"
+    - "安全验证"
+    - "请完成验证"
+  error:
+    - "(?i)something went wrong"
+    - "(?i)network error"
+    - "(?i)server (is )?busy"
+    - "(?i)failed to (send|generate)"
+    - "出错了"
+    - "网络错误"
+    - "服务繁忙"
+  # Reset-time extraction from a usage-limit message. Named groups:
+  #   hh, mm (+ optional ampm)  -> next occurrence of that clock time (local time)
+  #   hours, minutes            -> relative offset
+  #   iso                       -> ISO timestamp
+  reset_patterns:
+    - "(?i)(?:reset|resets|available|try again)[^0-9]{0,20}(?P<hh>\\d{1,2}):(?P<mm>\\d{2})\\s*(?P<ampm>am|pm)?"
+    - "(?i)in\\s+(?:(?P<hours>\\d+)\\s*h(?:ours?)?)?\\s*(?:(?P<minutes>\\d+)\\s*m(?:in(?:ute)?s?)?)?"
+    - "(?P<hours>\\d+)\\s*小时(?:(?P<minutes>\\d+)\\s*分钟?)?后"
+    - "(?P<minutes>\\d+)\\s*分钟后"
+    - "(?P<hh>\\d{1,2}):(?P<mm>\\d{2})\\s*(?:后|之后)?(?:恢复|重置|可用)"
+    - "(?P<iso>\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:?\\d{2})?)"
+
+timing:
+  navigation_timeout_s: 45
+  composer_timeout_s: 20
+  first_token_timeout_s: 90
+  stall_timeout_s: 60
+  max_turn_s: 900
+  poll_ms: 300
+  settle_ms: 2000
+  # Without a stop button, how long text must be unchanged before we call it done.
+  settle_without_marker_ms: 6000
+  # Chars held back while streaming (markdown re-renders tail text).
+  holdback_chars: 24
+  upload_timeout_s: 120
