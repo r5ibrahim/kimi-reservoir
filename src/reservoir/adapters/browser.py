@@ -278,11 +278,11 @@ class BrowserAdapter(SessionAdapter):
         except Exception:
             return ""
 
-    async def _set_web_search(self, r: Resolver, on: bool) -> None:
+    async def _set_web_search(self, r: Resolver, on: bool) -> bool:
+        """Set the site's web-search toggle. Returns False if the page has no such toggle."""
         toggle = await r.find("web_search_toggle")
         if toggle is None:
-            log.warning("account %s: web search toggle not found; check selectors.yaml", self.account.label)
-            return
+            return False
         state = await toggle.evaluate(
             """el => {
                 const a = el.getAttribute('aria-checked') ?? el.getAttribute('aria-pressed') ?? el.getAttribute('data-state');
@@ -293,6 +293,7 @@ class BrowserAdapter(SessionAdapter):
         if bool(state) != on:
             await toggle.click()
             await asyncio.sleep(0.3)
+        return True
 
     async def _upload(self, r: Resolver, files: list[Attachment]) -> None:
         paths = [str(a.path) for a in files if a.path is not None]
@@ -377,15 +378,22 @@ class BrowserAdapter(SessionAdapter):
                 raise UsageLimited(notices[:200], parse_reset_time(notices, self.cfg))
 
             # 2. options + attachments
+            search_hint = ""
             if message.web_search is not None:
-                await self._set_web_search(r, message.web_search)
+                has_toggle = await self._set_web_search(r, message.web_search)
+                if not has_toggle and message.web_search:
+                    search_hint = self.cfg.site.get("web_search_hint", "")
+                    if not search_hint:
+                        log.warning("account %s: no web search toggle and no web_search_hint", self.account.label)
             if message.attachments:
                 await self._upload(r, message.attachments)
 
             # 3. type + send
             before_count = await r.count("assistant_message")
             before_text = await self._last_text(r) if before_count else ""
-            text = f"{conversation.preamble}\n\n{message.text}" if conversation.preamble else message.text
+            text = search_hint + message.text
+            if conversation.preamble:
+                text = f"{conversation.preamble}\n\n{text}"
             await self._type_and_send(r, text)
 
             # 4. stream

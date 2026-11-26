@@ -2,7 +2,12 @@
 
 1. **kimi.com DOM changes (highest risk).** The browser adapter knows the page only through
    `config/selectors.yaml`. The default candidates are role/text based with CSS fallbacks, and they were
-   validated against the mock page in `tests/mock_site/`, **not yet against your logged-in kimi.com**.
+   validated against the mock page in `tests/mock_site/` and, on 2026-11-26, against the **logged-out**
+   kimi.com page: composer (`div.chat-input-editor[role=textbox]`), send (`div.send-button-container`),
+   login button, new-chat link, hidden file input, tools menu and logged-out detection all verified.
+   **Still unverified until you log in:** the reply bubble (`assistant_message`, `assistant_text`),
+   `stop_button`, `done_marker` and usage-limit wording. kimi.com currently has **no web-search toggle**
+   (search is automatic); `kimi-search` therefore prepends `site.web_search_hint` to the message.
    First thing to do after adding one real account: `pool selectors-check acct-01` (add `--headed` to watch)
    and fix any key that shows `no`. The server hot-reloads the file; no restart needed.
 2. **"Is it still generating?"** Completion is detected by the stop button disappearing, then the text staying

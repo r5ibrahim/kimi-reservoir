@@ -30,19 +30,27 @@ site:
   login_url_pattern: "(?i)/(login|signin|passport)"
   # Fallback if no send button resolves.
   send_with_enter: true
+  # kimi.com (K3, verified 2026-11-26) has no web-search toggle: the model searches on its own.
+  # When `kimi-search` is requested and no toggle resolves, this hint is prepended to the message.
+  web_search_hint: "请联网搜索最新信息后回答。Please search the web for up-to-date information before answering.
+
+"
 
 locators:
+  # Verified on kimi.com 2026-11-26 (logged-out view): div.chat-input-editor[role=textbox][contenteditable]
   composer:
     - role: textbox
+    - css: ".chat-input-editor"
     - placeholder: "(?i)ask|message|输入|问"
     - css: "div[contenteditable='true']"
     - css: "textarea"
 
+  # Verified: a <div class="send-button-container"> (no button role), class "disabled" while empty.
   send_button:
+    - css: ".send-button-container:not(.disabled)"
     - role: button
       name: "(?i)^(send|发送)$"
     - label: "(?i)^(send|发送)$"
-    - css: ".send-button-container:not(.disabled)"
 
   # Visible only while a reply is streaming.
   stop_button:
@@ -78,9 +86,12 @@ locators:
     - role: button
       name: "(?i)(new chat|新建会话|新对话)"
 
+  # Verified: logged-out page shows button "登录" (class login-button) and span.not-login-icon.
   login_button:
     - role: button
       name: "(?i)^(log ?in|sign ?in|sign up|登录|注册)$"
+    - css: ".login-button"
+    - css: ".not-login-icon"
     - role: link
       name: "(?i)^(log ?in|sign ?in|登录)$"
 
@@ -88,16 +99,26 @@ locators:
   logged_in_marker:
     - role: button
       name: "(?i)(account|profile|my account|个人|用户)"
-    - css: ".user-info, .avatar"
+    # Verified: .user-info exists logged out too, but then contains .not-login-icon
+    - css: ".user-info:not(:has(.not-login-icon))"
 
+  # Not present on kimi.com as of 2026-11-26 (see site.web_search_hint). Kept for if it returns.
   web_search_toggle:
+    - role: menuitemcheckbox
+      name: "(?i)(web search|联网搜索|联网)"
     - role: switch
       name: "(?i)(web search|search|联网搜索|联网)"
     - role: button
       name: "(?i)(web search|联网搜索|联网)"
 
+  # Verified: hidden <input type=file class="hidden-input"> is in the DOM; the visible entry is the
+  # "上传文件 / 查看更多工具" button -> menuitem "添加文件与图片".
   file_input:
     - css: "input[type='file']"
+
+  tools_menu_button:
+    - role: button
+      name: "(?i)(上传文件|查看更多工具|more tools|upload)"
 
   upload_pending:
     - role: progressbar

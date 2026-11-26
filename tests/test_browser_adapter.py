@@ -246,3 +246,12 @@ def test_selectors_validation(tmp_path):
     p.write_text("locators:\n  composer:\n    - {role: textbox, css: x}\n")
     with pytest.raises(ValueError):
         SelectorConfig.load(p)
+
+
+async def test_web_search_hint_when_site_has_no_toggle(adapter):
+    adapter.cfg.locators["web_search_toggle"] = [{"css": "#no-such-toggle"}]
+    adapter.cfg.site["web_search_hint"] = "SEARCH THE WEB: "
+    evs = await run(adapter, "latest news", web_search=True)
+    assert evs[-1].full_text == "Echo: SEARCH THE WEB: latest news"
+    evs = await run(adapter, "plain", web_search=False)
+    assert evs[-1].full_text == "Echo: plain"
