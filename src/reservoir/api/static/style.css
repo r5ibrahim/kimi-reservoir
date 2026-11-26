@@ -136,3 +136,6 @@ body.chat { display: flex; flex-direction: column; height: 100vh; }
 body.dash { padding: 0; }
 body.dash .dash-body { padding: 16px 24px 40px; }
 @media (max-width: 800px) { .chat-shell { grid-template-columns: 1fr; } }
+.main { min-width: 0; }
+.topbar .controls select { max-width: 320px; }
+.topbar h1 { min-width: 0; }

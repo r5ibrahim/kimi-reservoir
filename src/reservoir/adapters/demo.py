@@ -1,12 +1,13 @@
 """Demo adapter: simulated accounts for trying the reservoir with no real accounts.
 
 Nothing leaves your machine. Replies stream word by word. Put a command in your message to
-watch the reservoir react:
-  /limit   this account hits a usage limit (cooldown 2 min) -> the turn fails over to another account
-  /logout  this account gets logged out (needs_login)       -> fails over; the dashboard shows it
-  /stall   the reply stalls half way                         -> partial_response error
-  /error   a transient site error                            -> fails over
-  /slow    a long, slow reply (to watch "current task" and parallel use on the dashboard)
+watch the reservoir react. Add an account label to aim it at one account only
+(e.g. "/limit demo-01 hello"); without a label it hits whichever account serves the turn.
+  /limit [label]   usage limit (cooldown 2 min)  -> the turn fails over to another account
+  /logout [label]  logged out (needs_login)      -> fails over; the Accounts page shows "Sign in"
+  /error [label]   transient site error          -> fails over
+  /stall           the reply stalls half way     -> partial_response error (never silently retried)
+  /slow            a long, slow reply (watch "current task" on the dashboard)
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -75,12 +77,18 @@ class DemoAdapter(SessionAdapter):
     async def send(self, conversation: ConversationRef, message: OutgoingMessage) -> AsyncIterator[StreamEvent]:
         text = message.text.strip()
         await asyncio.sleep(0.3)
-        if "/limit" in text:
+        hits = {}
+        for cmd in ("limit", "logout", "error"):
+            m = re.search(rf"/{cmd}(?:\s+([A-Za-z0-9._-]+-\d+))?", text)
+            if m:
+                hits[cmd] = m.group(1) is None or m.group(1) == self.account.label
+                text = text.replace(m.group(0), "").strip()
+        if hits.get("limit"):
             raise UsageLimited("demo usage limit", reset_at=datetime.now(UTC) + timedelta(minutes=2))
-        if "/logout" in text:
+        if hits.get("logout"):
             await self.store.save_blob(self.account.id, b"")
             raise NeedsLogin("demo account was logged out")
-        if "/error" in text:
+        if hits.get("error"):
             raise AdapterError("demo: something went wrong")
         reply = random.choice(REPLIES).format(label=self.account.label)
         if conversation.preamble:

@@ -342,6 +342,17 @@ class Pool:
                 out.append(v)
         return out
 
+    def _any_usable(self, kind: str, lease_id: str | None) -> bool:
+        """Could a request for this adapter type ever be served without human action?"""
+        now = utcnow()
+        for aid, v in self.views.items():
+            if v.adapter != kind:
+                continue
+            vv = self._view(aid) or v
+            if routable(vv, now, lease_id) or aid in self._busy_ids:
+                return True
+        return False
+
     def check_killed(self) -> None:
         if self._killed.is_set():
             raise KilledError(self.kill_reason or "kill switch engaged")
@@ -374,6 +385,10 @@ class Pool:
                     la = self.live[pick.id]
                     la.inflight += 1
                     break
+                if not self._any_usable(kind, lease_id):
+                    raise NoCapacity(
+                        f"no usable {kind} accounts (none added, or all need login / disabled / cooling down)"
+                    )
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise NoCapacity(f"no {kind} account free within {timeout:.0f}s")

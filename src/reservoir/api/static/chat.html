@@ -104,7 +104,8 @@ async function openConversation(id) {
   const c = await r.json();
   convId = c.id;
   $('#title').textContent = c.title || 'Chat';
-  $('#model').value = c.model in {kimi:1,'kimi-search':1,'kimi-for-coding':1} ? c.model : 'kimi';
+  const opt = [...$('#model').options].find(o => o.value === c.model && !o.disabled);
+  if (opt) $('#model').value = c.model;
   $('#messages').innerHTML = '';
   for (const m of c.messages) {
     if (m.role === 'system') continue;

@@ -308,3 +308,13 @@ async def test_test_relogin_patch_delete(web):
     assert (await c.delete("/api/accounts/demo-x")).json() == {"deleted": "demo-x"}
     assert (await c.get("/api/pool")).json()["total"] == 0
     assert (await c.get("/accounts")).status_code == 200
+
+
+async def test_demo_targeted_commands_only_hit_named_account():
+    store = MemoryStore()
+    a = DemoAdapter(AccountHandle(1, "demo-01", "", "demo"), store, word_delay_s=0)
+    b = DemoAdapter(AccountHandle(2, "demo-02", "", "demo"), store, word_delay_s=0)
+    with pytest.raises(UsageLimited):
+        _ = [e async for e in a.send(ConversationRef("c"), OutgoingMessage("/limit demo-01 hi"))]
+    evs = [e async for e in b.send(ConversationRef("c"), OutgoingMessage("/limit demo-01 hi"))]
+    assert 'You said: "hi"' in evs[-1].full_text
