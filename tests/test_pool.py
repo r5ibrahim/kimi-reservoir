@@ -309,3 +309,15 @@ async def test_capacity_alerts(pool, settings, notifier):
 
 def test_cooldown_datetime_helpers():
     assert datetime.now(UTC) < utcnow() + timedelta(seconds=1)
+
+
+async def test_idle_browser_contexts_are_recycled(pool, settings, script):
+    await add_accounts(1)
+    await pool.start(background=False)
+    la = next(iter(pool.live.values()))
+    settings.recycle_after_s = 1
+    la.since -= 10
+    await pool.reconcile()
+    await wait_until(lambda: la.id not in pool.live)
+    await pool.reconcile()
+    assert la.id in pool.live and script.started.count("acct-01") == 2

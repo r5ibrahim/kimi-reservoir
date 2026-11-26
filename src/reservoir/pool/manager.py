@@ -227,6 +227,13 @@ class Pool:
                 for aid in sleep:
                     if aid in self.live:
                         self._spawn(self._sleep(aid, drain=True))
+            # recycle long-lived idle browser contexts (Chromium memory creep); they are re-woken next pass
+            if self.settings.recycle_after_s > 0:
+                for aid, la in list(self.live.items()):
+                    if (la.kind == "browser" and la.inflight == 0 and not la.draining
+                            and time.monotonic() - la.since > self.settings.recycle_after_s):
+                        log.info("recycling browser context for %s", la.label)
+                        self._spawn(self._sleep(aid, drain=True))
             if wakes:
                 sem = asyncio.Semaphore(4)
 

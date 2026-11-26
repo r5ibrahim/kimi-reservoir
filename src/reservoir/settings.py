@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     kimi_base_url: str = "https://www.kimi.com/"
     browser_channel: str = ""  # "" = bundled Chromium; "chrome" = installed Chrome
     login_timeout_s: int = 900
+    # Close and reopen an idle live browser context after this many seconds (memory hygiene). 0 = never.
+    recycle_after_s: int = 21600
 
     kimi_code_oauth_host: str = "https://auth.kimi.com"
     kimi_code_base_url: str = "https://api.kimi.com/coding/v1"

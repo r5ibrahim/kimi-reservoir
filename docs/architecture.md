@@ -104,7 +104,7 @@ via the same router logic, and returns results in input order with per-item stat
   (no heartbeat needed: the TTL is the deadline; `pool lease renew` extends it).
 - New accounts added by the CLI are picked up on the next reconcile, with no restart.
 
-**Kill switch** (`reservoir/pool/killswitch.py`). Three independent triggers, any of which stops everything:
+**Kill switch** (`reservoir/pool/manager.py`, `Pool.kill`). Three independent triggers, any of which stops everything:
 `POST /api/kill` (dashboard button), the `pool_state.kill_switch` DB flag (`pool kill`), or the existence of
 `data/KILL` (works even if the API and DB are unavailable). On trigger: every in-flight turn is cancelled, every
 live context is closed and sealed, the health scheduler pauses, and all requests get HTTP 503 until `pool resume`.

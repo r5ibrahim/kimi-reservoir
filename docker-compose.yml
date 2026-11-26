@@ -1,0 +1,80 @@
+# kimi-reservoir on a Linux server.
+#
+#   cp .env.example .env            # set RESERVOIR_MASTER_KEY (pool keygen), RESERVOIR_ACTIVE_N ...
+#   docker compose up -d --build    # gateway on http://127.0.0.1:8787 (host loopback only)
+#
+# First-time / re-login of a browser account (headed window via noVNC):
+#   docker compose --profile login run --rm --service-ports login \
+#       pool add --label acct-01 --email you@example.com --adapter browser
+#   -> open http://127.0.0.1:6080/vnc.html (SSH-tunnel port 6080 if the server is remote)
+#
+# Kimi Code accounts need no desktop (device-authorization page opens on any device):
+#   docker compose exec reservoir pool add --label code-01 --email you@example.com --adapter kimi_code --no-open-browser
+#
+# Alternative to noVNC: log in on your laptop, then `pool export` -> copy -> `pool import` on the server
+# (same RESERVOIR_MASTER_KEY on both machines).
+
+x-common: &common
+  build: .
+  image: kimi-reservoir:latest
+  env_file: .env
+  environment:
+    RESERVOIR_DATA_DIR: /data
+    RESERVOIR_SELECTORS_FILE: /app/config/selectors.yaml
+  volumes:
+    - reservoir-data:/data
+    - ./config:/app/config:ro # edit selectors.yaml on the host; the server hot-reloads it
+  shm_size: "2gb" # Chromium needs more than Docker's 64 MB default
+
+services:
+  reservoir:
+    <<: *common
+    command: ["pool", "serve", "--host", "0.0.0.0"]
+    environment:
+      RESERVOIR_DATA_DIR: /data
+      RESERVOIR_SELECTORS_FILE: /app/config/selectors.yaml
+      RESERVOIR_HOST: 0.0.0.0
+      # Safe ONLY because the port below is published on the host's loopback interface.
+      # If you publish it on a public interface, unset this and set RESERVOIR_API_TOKEN.
+      RESERVOIR_ALLOW_UNAUTHENTICATED_BIND: "true"
+    ports:
+      - "127.0.0.1:8787:8787"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8787/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Headed login desktop (noVNC). Only started on demand with --profile login.
+  login:
+    <<: *common
+    profiles: ["login"]
+    entrypoint: ["/usr/bin/tini", "--", "/app/docker/login-desktop.sh"]
+    environment:
+      RESERVOIR_DATA_DIR: /data
+      RESERVOIR_SELECTORS_FILE: /app/config/selectors.yaml
+      RESERVOIR_HEADLESS: "false"
+      # talk to the running gateway so it picks up the new account immediately
+      RESERVOIR_HOST: reservoir
+    ports:
+      - "127.0.0.1:6080:6080"
+    stdin_open: true
+    tty: true
+
+  # Optional Postgres instead of SQLite:  docker compose --profile postgres up -d
+  # and set RESERVOIR_DATABASE_URL=postgresql+asyncpg://reservoir:reservoir@postgres:5432/reservoir
+  postgres:
+    image: postgres:17
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: reservoir
+      POSTGRES_PASSWORD: reservoir
+      POSTGRES_DB: reservoir
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  reservoir-data:
+  pg-data:
