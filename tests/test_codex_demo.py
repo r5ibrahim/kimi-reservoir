@@ -335,3 +335,23 @@ async def test_unfinished_sign_in_keeps_account_for_retry(db, tmp_path):
         await add_account(rt, label="codex-01", email="", adapter="codex", on_status=lambda m: None)
     row = await get_account("codex-01")
     assert row is not None and row.status == "needs_login" and "not completed" in row.status_reason
+
+
+async def test_unfinished_relogin_clears_in_progress_reason(db, tmp_path):
+    from reservoir.db import Account, session_scope
+    from reservoir.pool.accounts import get_account, relogin
+    from reservoir.vault import ProfileVault
+
+    class Expiring(DemoAdapter):
+        async def login_interactive(self, on_prompt=None, **_kw):
+            raise NeedsLogin("device code sign-in timed out (15 minutes)")
+
+    async with session_scope() as s:
+        s.add(Account(label="codex-02", adapter="codex", status="needs_login"))
+    store = MemoryStore()
+    deps = AdapterDeps(store=store, factories={"codex": lambda acc, _d: Expiring(acc, store)})
+    rt = SimpleNamespace(deps=deps, vault=ProfileVault(tmp_path / "s", tmp_path / "r", db))
+    with pytest.raises(NeedsLogin):
+        await relogin(rt, "codex-02", on_status=lambda m: None)
+    row = await get_account("codex-02")
+    assert row.status == "needs_login" and row.status_reason.startswith("sign-in not completed")

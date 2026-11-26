@@ -167,7 +167,15 @@ async def relogin(
             raise RuntimeError(f"{label} is still live in the running server; try again in a moment")
         await asyncio.sleep(1)
     row = await get_account(label)
-    await _run_login(rt, row, on_status, done_signal, on_device_prompt, login_method)  # type: ignore[arg-type]
+    try:
+        await _run_login(rt, row, on_status, done_signal, on_device_prompt, login_method)  # type: ignore[arg-type]
+    except BaseException as exc:
+        async with session_scope() as s:
+            r = await s.get(Account, row.id)  # type: ignore[union-attr]
+            if r is not None:
+                r.status_reason = f"sign-in not completed: {type(exc).__name__}: {exc}"[:255]
+                r.last_needs_login_at = utcnow()
+        raise
     on_status("Login captured. Running health check...")
     res = await _health(rt, label)
     await _finish(label, res)
