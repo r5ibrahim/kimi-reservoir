@@ -156,6 +156,7 @@ $('#composer').onsubmit = async (e) => {
       return;
     }
     convId = r.headers.get('X-Conversation-Id') || convId;
+    if ($('#title').textContent === 'New chat') $('#title').textContent = text.split(/\n/)[0].slice(0, 80);
     out.querySelector('.meta').innerHTML = `via <span class="pill">${esc(r.headers.get('X-Reservoir-Account') || '?')}</span> <span class="muted">streaming…</span>`;
     for await (const data of sseEvents(r)) {
       if (data.error) {

@@ -9,6 +9,7 @@
           --accent: #6d8dff; --pill: #2a2a30; --code: #232328; --good: #46c37b; --warn: #e6a23c; --bad: #ff6b5e; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); }
 a { color: var(--accent); }
 code, pre { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .9em; background: var(--code); border-radius: 6px; }

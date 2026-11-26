@@ -15,7 +15,8 @@ PAGE = (Path(__file__).parent / "page.html").read_text(encoding="utf-8")
 
 
 class MockKimi:
-    def __init__(self) -> None:
+    def __init__(self, port: int = 0) -> None:
+        self.port = port
         self.mode = "normal"  # normal | stall | limit | limit_inline | midlimit | error | silent
         self.page = "logged_in"  # logged_in | logged_out | challenge
         self._srv: ThreadingHTTPServer | None = None
@@ -56,7 +57,7 @@ class MockKimi:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self._srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self._srv = ThreadingHTTPServer(("127.0.0.1", self.port), H)
         threading.Thread(target=self._srv.serve_forever, daemon=True).start()
         return self
 
@@ -67,9 +68,10 @@ class MockKimi:
 
 
 if __name__ == "__main__":  # manual poking: python tests/mock_site/server.py
+    import sys
     import time
 
-    m = MockKimi().start()
+    m = MockKimi(int(sys.argv[1]) if len(sys.argv) > 1 else 0).start()
     print("mock kimi at", m.url)
     while True:
         time.sleep(3600)

@@ -41,6 +41,7 @@ MODELS = [
     ("kimi-search", "kimi.com chat with web search on"),
     ("kimi-for-coding", "Kimi Code (device-login accounts)"),
 ]
+NO_CACHE = {"Cache-Control": "no-cache"}
 ERROR_STATUS = {
     "bad_request": 400,
     "killed": 503,
@@ -526,17 +527,17 @@ def create_app(
 
     @app.get("/ui", include_in_schema=False)
     async def ui() -> FileResponse:
-        return FileResponse(STATIC / "chat.html")
+        return FileResponse(STATIC / "chat.html", headers=NO_CACHE)
 
     @app.get("/dashboard", include_in_schema=False)
     async def dashboard() -> FileResponse:
-        return FileResponse(STATIC / "dashboard.html")
+        return FileResponse(STATIC / "dashboard.html", headers=NO_CACHE)
 
     @app.get("/static/{name}", include_in_schema=False)
     async def static(name: str) -> FileResponse:
         p = (STATIC / name).resolve()
         if p.parent != STATIC.resolve() or not p.exists():
             raise HTTPException(404)
-        return FileResponse(p)
+        return FileResponse(p, headers=NO_CACHE)
 
     return app
