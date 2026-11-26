@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import delete, select
 
 from ..adapters import build_adapter
-from ..adapters.base import HealthResult
+from ..adapters.base import HealthResult, NeedsLogin
 from ..db import Account, AccountStatus, AdapterKind, session_scope
 from ..db.models import utcnow
 from ..runtime import Runtime
@@ -121,6 +121,15 @@ async def add_account(
         await s.refresh(row)
     try:
         await _run_login(rt, row, on_status, done_signal, on_device_prompt, login_method)
+    except NeedsLogin as exc:
+        # The human didn't finish (code expired, window closed, denied): keep the account so
+        # "Sign in" can be retried later instead of re-entering it.
+        async with session_scope() as s:
+            r = await s.get(Account, row.id)
+            if r is not None:
+                r.status_reason = f"sign-in not completed: {exc}"[:255]
+                r.last_needs_login_at = utcnow()
+        raise
     except BaseException:
         async with session_scope() as s:
             await s.execute(delete(Account).where(Account.label == label))

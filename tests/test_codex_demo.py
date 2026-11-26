@@ -318,3 +318,20 @@ async def test_demo_targeted_commands_only_hit_named_account():
         _ = [e async for e in a.send(ConversationRef("c"), OutgoingMessage("/limit demo-01 hi"))]
     evs = [e async for e in b.send(ConversationRef("c"), OutgoingMessage("/limit demo-01 hi"))]
     assert 'You said: "hi"' in evs[-1].full_text
+
+
+async def test_unfinished_sign_in_keeps_account_for_retry(db, tmp_path):
+    from reservoir.pool.accounts import add_account, get_account
+    from reservoir.vault import ProfileVault
+
+    class Expiring(DemoAdapter):
+        async def login_interactive(self, on_prompt=None, **_kw):
+            raise NeedsLogin("device code sign-in timed out (15 minutes)")
+
+    store = MemoryStore()
+    deps = AdapterDeps(store=store, factories={"codex": lambda acc, _d: Expiring(acc, store)})
+    rt = SimpleNamespace(deps=deps, vault=ProfileVault(tmp_path / "s", tmp_path / "r", db))
+    with pytest.raises(NeedsLogin):
+        await add_account(rt, label="codex-01", email="", adapter="codex", on_status=lambda m: None)
+    row = await get_account("codex-01")
+    assert row is not None and row.status == "needs_login" and "not completed" in row.status_reason
